@@ -1,0 +1,40 @@
+name: SMC signals
+on:
+  schedule:
+    - cron: "2-59/15 * * * 1-5"
+  workflow_dispatch:
+    inputs:
+      mode:
+        type: choice
+        options: [scan, test, backtest]
+        default: test
+permissions:
+  contents: read
+concurrency:
+  group: smc-bot-${{ inputs.mode || 'scan' }}
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements-bot.txt
+      - uses: actions/cache@v4
+        with:
+          path: state
+          key: sent-${{ github.run_id }}
+          restore-keys: sent-
+      - name: Run
+        env:
+          TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          MODE: ${{ inputs.mode || 'scan' }}
+        run: |
+          case "$MODE" in
+            test) python -m smcbot.bot --test ;;
+            backtest) python -m smcbot.backtest ;;
+            *) python -m smcbot.bot ;;
+          esac
