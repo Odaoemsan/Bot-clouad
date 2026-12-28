@@ -50,7 +50,7 @@ def bias(h1, h4):
     return a[-1].side if a and b and a[-1].side == b[-1].side else 0
 
 
-def find_setup(symbol, h1, h4, m5):
+def find_setup(symbol, h1, h4, m5, strict=True):
     """إعداد إذا كانت آخر شمعة M5 مغلقة قد أكملت FVG وكل الشروط، وإلا None."""
     if not in_session(m5.index[-1] + pd.Timedelta(minutes=5)):
         return None
@@ -63,6 +63,12 @@ def find_setup(symbol, h1, h4, m5):
     side = bias(h1, h4)
     if not ((side == 1 and up) or (side == -1 and down)):
         return None
+
+    if not strict:
+        # إزاحة: جسم الشمعة الوسطى أكبر من كل جسم من الخمسة قبلها
+        body = abs(c - o)
+        if body[last - 1] <= body[last - 6:last - 1].max() or (c[last - 1] - o[last - 1]) * side <= 0:
+            return None
 
     wick, against = (l, h) if side == 1 else (h, l)
     highs, lows = swings(m5)
@@ -84,7 +90,7 @@ def find_setup(symbol, h1, h4, m5):
         j -= 1
     while j > 0 and (o[j - 1] - c[j - 1]) * side > 0:
         j -= 1
-    if not ((after - o[j]) * side > 0).any():
+    if strict and not ((after - o[j]) * side > 0).any():
         return None
     # MSS: إغلاق يكسر آخر قمة/قاع معاكس قبل السحب
     prior = [p for p in opposite if p < sweep]
@@ -101,7 +107,7 @@ def find_setup(symbol, h1, h4, m5):
     if not targets:
         return None
     tp = min(targets) if side == 1 else max(targets)
-    if (tp - entry) * side < MIN_RR * risk:
+    if strict and (tp - entry) * side < MIN_RR * risk:
         return None
     return Setup(symbol, "buy" if side == 1 else "sell", entry, sl, tp,
                  m5.index[last], m5.index[sweep])

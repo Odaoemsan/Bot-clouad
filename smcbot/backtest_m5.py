@@ -1,4 +1,4 @@
-"""اختبار ICT M5 على آخر 7 أيام، بعد سبريد تقريبي."""
+"""اختبار ICT M5 على آخر 55 يوم، بعد سبريد تقريبي."""
 import pandas as pd
 
 from .backtest import spread
@@ -30,13 +30,13 @@ def outcome(s, future):
     return "open" if filled else None
 
 
-def run(symbol, h1, h4, m5, since):
+def run(symbol, h1, h4, m5, since, strict=True):
     trades, used = [], set()
     for end in range(int(m5.index.searchsorted(since)), len(m5)):
         part = m5.iloc[max(0, end - 599):end + 1]
         t = part.index[-1] + pd.Timedelta(minutes=5)
         s = find_setup(symbol, h1[h1.index + pd.Timedelta(hours=1) <= t],
-                       h4[h4.index + pd.Timedelta(hours=4) <= t], part)
+                       h4[h4.index + pd.Timedelta(hours=4) <= t], part, strict)
         if s and s.sweep_time not in used:
             used.add(s.sweep_time)
             trades.append((s, outcome(s, m5.iloc[end + 1:])))
@@ -47,7 +47,7 @@ def load(ticker):
     import yfinance as yf
     now = pd.Timestamp.now(tz="UTC")
     out = []
-    for interval, period, minutes in (("1h", "120d", 60), ("5m", "14d", 5)):
+    for interval, period, minutes in (("1h", "120d", 60), ("5m", "60d", 5)):
         df = yf.Ticker(ticker).history(period=period, interval=interval)
         df = df[["Open", "High", "Low", "Close"]].dropna()
         df.index = df.index.tz_convert("UTC")
@@ -56,25 +56,28 @@ def load(ticker):
 
 
 def main():
-    since = pd.Timestamp.now(tz="UTC") - pd.Timedelta(days=7)
-    closed, cancelled, still = [], 0, 0
+    since = pd.Timestamp.now(tz="UTC") - pd.Timedelta(days=55)
+    middle = since + pd.Timedelta(days=27.5)
+    variants = {"الموقع": False, "نسختنا": True}
+    closed = {n: [] for n in variants}
     for symbol, ticker in SYMBOLS.items():
         try:
             h1, m5 = load(ticker)
-            for s, r in run(symbol, h1, to_h4(h1), m5, since):
-                if r is None:
-                    cancelled += 1
-                elif r == "open":
-                    still += 1
-                else:
-                    net = r - spread(symbol) / abs(s.entry - s.sl)
-                    closed.append(net)
-                    print(f"صفقة {symbol} {s.side} {s.time:%m-%d %H:%M} النتيجة {net:+.2f}R")
+            h4 = to_h4(h1)
+            for name, strict in variants.items():
+                for s, r in run(symbol, h1, h4, m5, since, strict):
+                    if r is not None and r != "open":
+                        closed[name].append((s.time, r, r - spread(symbol) / abs(s.entry - s.sl)))
+            print(f"تم {symbol}", flush=True)
         except Exception as e:
             print(f"Error {symbol}: {type(e).__name__}: {e}")
-    wins = sum(x > 0 for x in closed)
-    print(f"المجموع: صفقات={len(closed)} رابحة={wins} صافي={sum(closed):+.1f}R "
-          f"ملغاة={cancelled} مفتوحة={still}")
+    for name, trades in closed.items():
+        for label, part in (("الكل", trades), ("النصف الأول", [x for x in trades if x[0] < middle]),
+                            ("النصف الثاني", [x for x in trades if x[0] >= middle])):
+            n = len(part)
+            wins = sum(r > 0 for _, r, _ in part)
+            print(f"المجموع {name} | {label}: صفقات={n} ربح={wins / max(n, 1):.0%} "
+                  f"قبل السبريد={sum(r for _, r, _ in part):+.1f}R بعده={sum(x for *_, x in part):+.1f}R")
 
 
 if __name__ == "__main__":
