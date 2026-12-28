@@ -50,9 +50,9 @@ def bias(h1, h4):
     return a[-1].side if a and b and a[-1].side == b[-1].side else 0
 
 
-def find_setup(symbol, h1, h4, m5, strict=True):
+def find_setup(symbol, h1, h4, m5, strict=True, sessions=False):
     """إعداد إذا كانت آخر شمعة M5 مغلقة قد أكملت FVG وكل الشروط، وإلا None."""
-    if not in_session(m5.index[-1] + pd.Timedelta(minutes=5)):
+    if sessions and not in_session(m5.index[-1] + pd.Timedelta(minutes=5)):
         return None
     o, h, l, c = (m5[x].to_numpy() for x in ("Open", "High", "Low", "Close"))
     last = len(m5) - 1

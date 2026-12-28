@@ -29,13 +29,13 @@ def outcome(s, future):
     return "open" if filled else None
 
 
-def run(symbol, h1, h4, m5, since, strict=True):
+def run(symbol, h1, h4, m5, since, sessions=False):
     trades, used = [], set()
     for end in range(int(m5.index.searchsorted(since)), len(m5)):
         part = m5.iloc[max(0, end - 599):end + 1]
         t = part.index[-1] + pd.Timedelta(minutes=5)
         s = find_setup(symbol, h1[h1.index + pd.Timedelta(hours=1) <= t],
-                       h4[h4.index + pd.Timedelta(hours=4) <= t], part, strict)
+                       h4[h4.index + pd.Timedelta(hours=4) <= t], part, sessions=sessions)
         if s and s.sweep_time not in used:
             used.add(s.sweep_time)
             trades.append((s, outcome(s, m5.iloc[end + 1:])))
@@ -45,14 +45,14 @@ def run(symbol, h1, h4, m5, since, strict=True):
 def main():
     since = pd.Timestamp.now(tz="UTC") - pd.Timedelta(days=55)
     middle = since + pd.Timedelta(days=27.5)
-    variants = {"الموقع": False, "نسختنا": True}
+    variants = {"24 ساعة": False, "الجلسات فقط": True}
     closed = {n: [] for n in variants}
     for symbol, ticker in SYMBOLS.items():
         try:
             h1, m5 = load(ticker, "60d")
             h4 = to_h4(h1)
-            for name, strict in variants.items():
-                for s, r in run(symbol, h1, h4, m5, since, strict):
+            for name, sessions in variants.items():
+                for s, r in run(symbol, h1, h4, m5, since, sessions):
                     if r is not None and r != "open":
                         closed[name].append((s.time, r, r - spread(symbol) / abs(s.entry - s.sl)))
             print(f"تم {symbol}", flush=True)

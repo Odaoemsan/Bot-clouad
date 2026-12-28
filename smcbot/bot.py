@@ -9,7 +9,7 @@ import requests
 
 from .backtest_m5 import outcome
 from .data import SYMBOLS, load, to_h4
-from .ict import EXPIRY, find_setup, in_session
+from .ict import EXPIRY, find_setup
 
 STATE = Path("state/bot.json")
 TZ = "Asia/Damascus"
@@ -73,9 +73,7 @@ def find_new(symbol, h1, h4, m5, used):
 
 def status(state, now):
     lines = ["📊 حالة البوت (ICT على M5)"]
-    lines.append("🔎 جلسة تداول الآن: يجري تحليل الأسواق" if in_session(now)
-                 else "⏸ خارج الجلسات، لا توصيات جديدة الآن")
-    lines.append("الجلسات: لندن 02:00-05:00 ونيويورك 07:00-10:00 بتوقيت نيويورك (الإثنين-الجمعة)")
+    lines.append("🔎 يجري تحليل الأسواق على مدار 24 ساعة (ما دام السوق مفتوحاً)")
     scan = state.get("last_scan")
     lines.append(f"آخر فحص: {pd.Timestamp(scan).tz_convert(TZ):%m-%d %H:%M} بتوقيت دمشق"
                  f"، أخطاء {state.get('errors', 0)}/{len(SYMBOLS)}" if scan else "لم يتم أي فحص بعد")
@@ -169,8 +167,7 @@ def main():
     except RuntimeError as e:
         print(e)
         asked = False
-    if in_session(now) and now.dayofweek < 5:
-        failed = scan(state, now)
+    failed = scan(state, now)
     if asked:
         send(status(state, now))
     save(state)

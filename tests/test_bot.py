@@ -29,7 +29,7 @@ class Tests(unittest.TestCase):
         bot.update_status(x, m5)
         self.assertEqual(x["status"], "ربحت")
         text = bot.status({"signals": [x], "last_scan": NOW.isoformat()}, NOW)
-        self.assertIn("يجري تحليل", text)
+        self.assertIn("24 ساعة", text)
         self.assertIn("ربحت", text)
 
 
