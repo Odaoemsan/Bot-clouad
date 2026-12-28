@@ -6,6 +6,8 @@ import pandas as pd
 SWING = 2            # عدد الشموع على كل جهة لتأكيد القمة/القاع
 SWEEP_WINDOW = 20    # أقصى عدد شموع M15 بين السحب والكسر
 RR = 2.0             # الهدف = ضعفي المخاطرة
+FIB = 0.6            # عمق التراجع من الحركة
+SESSIONS = ((7, 10), (13, 16))   # لندن ونيويورك بتوقيت UTC
 
 
 @dataclass
@@ -64,8 +66,34 @@ def structure(df):
     return events
 
 
-def find_signal(symbol, h4, m15):
+def in_session(t):
+    return any(a <= t.hour < b for a, b in SESSIONS)
+
+
+def h4_zones(h4, side):
+    """مناطق H4 القوية: Order Block لحركة كسرت الهيكل وتركت FVG ولم تُكسر بإغلاق."""
+    o, h, l, c = (h4[x].to_numpy() for x in ("Open", "High", "Low", "Close"))
+    zones = []
+    for e in structure(h4):
+        if e.side != side:
+            continue
+        ob = next((i for i in range(e.i - 1, max(e.i - 15, -1), -1)
+                   if (o[i] - c[i]) * side > 0), None)
+        if ob is None:
+            continue
+        gap = any((l[i] > h[i - 2]) if side == 1 else (h[i] < l[i - 2])
+                  for i in range(ob + 2, e.i + 1))
+        far = l[ob] if side == 1 else h[ob]
+        if gap and all((c[i] - far) * side >= 0 for i in range(ob + 1, len(h4))):
+            zones.append((float(l[ob]), float(h[ob])))
+    return zones
+
+
+def find_signal(symbol, h4, m15, session=True, fvg_fib=True, zone=True):
     """إشارة إذا كانت آخر شمعة M15 مغلقة هي شمعة CHoCH مكتملة الشروط، وإلا None."""
+    if session and not in_session(m15.index[-1] + pd.Timedelta(minutes=15)):
+        return None
+    h4 = h4.iloc[-200:]
     bias = structure(h4)
     if not bias:
         return None
@@ -95,10 +123,26 @@ def find_signal(symbol, h4, m15):
     if any((wick[sweep] - wick[i]) * side > 0 for i in range(sweep + 1, last + 1)):
         return None
 
+    # السحب يجب أن يلمس منطقة H4 قوية
+    if zone and not any(l[sweep] <= top and h[sweep] >= bottom
+                        for bottom, top in h4_zones(h4, side)):
+        return None
+
     # Order Block: آخر شمعة معاكسة قبل الاندفاع
     ob = next((i for i in range(last - 1, sweep - 1, -1) if (o[i] - c[i]) * side > 0), sweep)
     entry = float(h[ob] if side == 1 else l[ob])
     sl = float(wick[sweep])
+    if fvg_fib:
+        # نضيف حافة كل FVG وتراجع 60%، ونختار أول مستوى يصله السعر
+        levels = [entry]
+        levels += [float(l[i] if side == 1 else h[i]) for i in range(sweep + 2, last + 1)
+                   if ((l[i] > h[i - 2]) if side == 1 else (h[i] < l[i - 2]))]
+        extreme = h[sweep:last + 1].max() if side == 1 else l[sweep:last + 1].min()
+        levels.append(float(extreme - FIB * (extreme - sl)))
+        valid = [x for x in levels if (c[last] - x) * side >= 0 and (x - sl) * side > 0]
+        if not valid:
+            return None
+        entry = max(valid) if side == 1 else min(valid)
     risk = (entry - sl) * side
     if risk <= 0 or (c[last] - entry) * side < 0:
         return None
