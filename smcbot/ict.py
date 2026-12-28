@@ -3,7 +3,7 @@ from dataclasses import dataclass
 
 import pandas as pd
 
-from .strategy import SWING, Signal, structure, swings
+from .structure import SWING, Signal, structure, swings
 
 SWEEP_WINDOW = 24     # ساعتان على M5
 EXPIRY = 12           # ساعة لتفعيل الأمر

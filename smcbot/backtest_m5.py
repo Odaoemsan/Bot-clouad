@@ -1,8 +1,7 @@
 """اختبار ICT M5 على آخر 55 يوم، بعد سبريد تقريبي."""
 import pandas as pd
 
-from .backtest import spread
-from .data import SYMBOLS, closed_only, to_h4
+from .data import SYMBOLS, load, spread, to_h4
 from .ict import EXPIRY, find_setup
 
 
@@ -43,18 +42,6 @@ def run(symbol, h1, h4, m5, since, strict=True):
     return trades
 
 
-def load(ticker):
-    import yfinance as yf
-    now = pd.Timestamp.now(tz="UTC")
-    out = []
-    for interval, period, minutes in (("1h", "120d", 60), ("5m", "60d", 5)):
-        df = yf.Ticker(ticker).history(period=period, interval=interval)
-        df = df[["Open", "High", "Low", "Close"]].dropna()
-        df.index = df.index.tz_convert("UTC")
-        out.append(closed_only(df, minutes, now))
-    return out
-
-
 def main():
     since = pd.Timestamp.now(tz="UTC") - pd.Timedelta(days=55)
     middle = since + pd.Timedelta(days=27.5)
@@ -62,7 +49,7 @@ def main():
     closed = {n: [] for n in variants}
     for symbol, ticker in SYMBOLS.items():
         try:
-            h1, m5 = load(ticker)
+            h1, m5 = load(ticker, "60d")
             h4 = to_h4(h1)
             for name, strict in variants.items():
                 for s, r in run(symbol, h1, h4, m5, since, strict):

@@ -1,12 +1,12 @@
-name: SMC signals
+name: ICT M5 signals
 on:
   schedule:
-    - cron: "2-59/15 * * * 1-5"
+    - cron: "2-59/5 * * * *"
   workflow_dispatch:
     inputs:
       mode:
         type: choice
-        options: [scan, test, backtest, backtest-m5]
+        options: [scan, test, backtest]
         default: test
 permissions:
   contents: read
@@ -35,7 +35,6 @@ jobs:
         run: |
           case "$MODE" in
             test) python -m smcbot.bot --test ;;
-            backtest) python -m smcbot.backtest ;;
-            backtest-m5) python -m smcbot.backtest_m5 ;;
+            backtest) python -m smcbot.backtest_m5 ;;
             *) python -m smcbot.bot ;;
           esac
