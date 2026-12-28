@@ -4,7 +4,7 @@ import numpy as np
 import pandas as pd
 
 from smcbot.backtest import outcome, run
-from smcbot.strategy import Signal, find_signal, structure
+from smcbot.strategy import Signal, find_signal, h4_zones, in_session, structure
 
 
 def frame(rows, freq="15min"):
