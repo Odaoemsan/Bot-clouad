@@ -35,7 +35,7 @@ def bias(d1, h4):
     return a[-1].side if a and b and a[-1].side == b[-1].side else 0
 
 
-def find_setup(symbol, side, areas, h1, m15):
+def find_setup(symbol, side, areas, h1, m15, need_zone=True, stop=None):
     last = len(m15) - 1
     if not any(e.i == last and e.side == side and e.kind == "CHoCH" for e in structure(m15)):
         return None
@@ -50,7 +50,7 @@ def find_setup(symbol, side, areas, h1, m15):
             break
     if sweep is None or any((wick[sweep] - wick[i]) * side > 0 for i in range(sweep + 1, last + 1)):
         return None
-    if not any(l[sweep] <= top and h[sweep] >= bottom for bottom, top in areas):
+    if need_zone and not any(l[sweep] <= top and h[sweep] >= bottom for bottom, top in areas):
         return None
 
     # الدخول: أول مستوى يعود إليه السعر من FVG أو Order Block
@@ -65,6 +65,9 @@ def find_setup(symbol, side, areas, h1, m15):
     entry = max(valid) if side == 1 else min(valid)
     sl -= (entry - sl) * 0.1
     risk = (entry - sl) * side
+    if stop:                      # وقف ثابت وهدف ضعفه
+        return Setup(symbol, "buy" if side == 1 else "sell", entry, entry - side * stop,
+                     entry + side * 2 * stop, m15.index[last], m15.index[sweep])
     targets = [x for x in liquidity(h1, m15, side) if (x - entry) * side > 0]
     if not targets:
         return None
@@ -98,7 +101,7 @@ def outcome(s, future):
     return None
 
 
-def run(symbol, h1, m15, since):
+def run(symbol, h1, m15, since, need_zone=True, use_d1=True, stop=None):
     h4 = h1.resample("4h").agg(AGG).dropna()
     d1 = h1.resample("1D").agg(AGG).dropna()
     trades, used, cache = [], set(), {}
@@ -108,12 +111,12 @@ def run(symbol, h1, m15, since):
         if key not in cache:
             a = closed_only(h1, 60, key).iloc[-300:]
             b = closed_only(h4, 240, key).iloc[-200:]
-            side = bias(closed_only(d1, 1440, key).iloc[-120:], b)
-            cache[key] = (side, a, zones(b, side) + zones(a, side) if side else [])
+            side = bias(closed_only(d1, 1440, key).iloc[-120:] if use_d1 else b, b)
+            cache[key] = (side, a, zones(b, side) + zones(a, side) if side and need_zone else [])
         side, a, areas = cache[key]
-        if not areas:
+        if not side or (need_zone and not areas):
             continue
-        s = find_setup(symbol, side, areas, a, m15.iloc[max(0, end - 399):end + 1])
+        s = find_setup(symbol, side, areas, a, m15.iloc[max(0, end - 399):end + 1], need_zone, stop)
         if s and s.sweep_time not in used:
             used.add(s.sweep_time)
             r = outcome(s, m15.iloc[end + 1:])
@@ -134,32 +137,42 @@ def load(ticker):
     return out
 
 
+VARIANTS = {
+    "أ: كل الشروط": dict(need_zone=True, use_d1=True),
+    "ب: بدون منطقة": dict(need_zone=False, use_d1=True),
+    "ج: بدون D1": dict(need_zone=True, use_d1=False),
+    "د: بدون الاثنين": dict(need_zone=False, use_d1=False),
+}
+
+
 def report(label, trades):
     n = len(trades)
     wins = sum(r > 0 for _, r, _ in trades)
     print(f"المجموع {label}: صفقات={n} ربح={wins / max(n, 1):.0%} "
-          f"قبل السبريد={sum(r for _, r, _ in trades):+.1f}R بعده={sum(x for *_, x in trades):+.1f}R")
+          f"بدون سبريد={sum(r for _, r, _ in trades):+.1f}R مع السبريد={sum(x for *_, x in trades):+.1f}R")
 
 
 def main():
-    since = pd.Timestamp.now(tz="UTC") - pd.Timedelta(days=60)
-    trades, firsts = [], []
+    now = pd.Timestamp.now(tz="UTC")
+    since = now - pd.Timedelta(days=60)
+    trades, firsts = {n: [] for n in VARIANTS}, []
     for symbol, ticker in SYMBOLS.items():
         try:
             h1, m15 = load(ticker)
             firsts.append(m15.index[0])
-            part = [(s.time, r, r - spread(symbol) / abs(s.entry - s.sl))
-                    for s, r in run(symbol, h1, m15, since)]
-            report(symbol, part)
-            trades += part
+            stop = 40 * (0.1 if symbol == "GOLD" else 0.01 if "JPY" in symbol else 0.0001)
+            for name, options in VARIANTS.items():
+                trades[name] += [(s.time, r, r - spread(symbol) / stop)
+                                 for s, r in run(symbol, h1, m15, since, stop=stop, **options)]
+            print(f"تم {symbol}", flush=True)
         except Exception as e:
             print(f"Error {symbol}: {type(e).__name__}: {e}")
     start = max(min(firsts), since)
-    middle = start + (pd.Timestamp.now(tz="UTC") - start) / 2
-    print(f"المجموع من {start:%Y-%m-%d}")
-    report("الكل", trades)
-    report("النصف الأول", [x for x in trades if x[0] < middle])
-    report("النصف الثاني", [x for x in trades if x[0] >= middle])
+    middle = start + (now - start) / 2
+    for name, part in trades.items():
+        report(f"{name} | الكل", part)
+        report(f"{name} | النصف الأول", [x for x in part if x[0] < middle])
+        report(f"{name} | النصف الثاني", [x for x in part if x[0] >= middle])
 
 
 if __name__ == "__main__":
