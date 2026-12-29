@@ -35,6 +35,6 @@ jobs:
         run: |
           case "$MODE" in
             test) python -m smcbot.bot --test ;;
-            backtest) python -m smcbot.backtest_m5 ;;
+            backtest) python -m smcbot.smc_mtf ;;
             *) python -m smcbot.bot ;;
           esac
