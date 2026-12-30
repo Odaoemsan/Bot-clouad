@@ -35,7 +35,7 @@ def bias(d1, h4):
     return a[-1].side if a and b and a[-1].side == b[-1].side else 0
 
 
-def find_setup(symbol, side, areas, h1, m15, need_zone=True, stop=None):
+def find_setup(symbol, side, areas, h1, m15, need_zone=True, stop=None, mode="d"):
     last = len(m15) - 1
     if not any(e.i == last and e.side == side and e.kind == "CHoCH" for e in structure(m15)):
         return None
@@ -59,6 +59,14 @@ def find_setup(symbol, side, areas, h1, m15, need_zone=True, stop=None):
     levels += [float(l[i] if side == 1 else h[i]) for i in range(sweep + 2, last + 1)
                if ((l[i] > h[i - 2]) if side == 1 else (h[i] < l[i - 2]))]
     sl = float(wick[sweep])
+    if mode != "d":
+        extreme = float(h[sweep:last + 1].max() if side == 1 else l[sweep:last + 1].min())
+        half = (extreme + sl) / 2
+        deep = extreme - 0.6 * (extreme - sl)
+        if mode == "premium":      # FVG/OB بعمق أكثر من 50% فقط، وإلا تراجع 60%
+            levels = [x for x in levels if (half - x) * side > 0] or [deep]
+        else:                      # الأقرب من FVG أو OB أو تراجع 60%
+            levels.append(deep)
     valid = [x for x in levels if (c[last] - x) * side >= 0 and (x - sl) * side > 0]
     if not valid:
         return None
@@ -101,7 +109,7 @@ def outcome(s, future):
     return None
 
 
-def run(symbol, h1, m15, since, need_zone=True, use_d1=True, stop=None):
+def run(symbol, h1, m15, since, need_zone=True, use_d1=True, stop=None, mode="d"):
     h4 = h1.resample("4h").agg(AGG).dropna()
     d1 = h1.resample("1D").agg(AGG).dropna()
     trades, used, cache = [], set(), {}
@@ -116,7 +124,7 @@ def run(symbol, h1, m15, since, need_zone=True, use_d1=True, stop=None):
         side, a, areas = cache[key]
         if not side or (need_zone and not areas):
             continue
-        s = find_setup(symbol, side, areas, a, m15.iloc[max(0, end - 399):end + 1], need_zone, stop)
+        s = find_setup(symbol, side, areas, a, m15.iloc[max(0, end - 399):end + 1], need_zone, stop, mode)
         if s and s.sweep_time not in used:
             used.add(s.sweep_time)
             r = outcome(s, m15.iloc[end + 1:])
@@ -138,10 +146,9 @@ def load(ticker):
 
 
 VARIANTS = {
-    "أ: كل الشروط": dict(need_zone=True, use_d1=True),
-    "ب: بدون منطقة": dict(need_zone=False, use_d1=True),
-    "ج: بدون D1": dict(need_zone=True, use_d1=False),
-    "د: بدون الاثنين": dict(need_zone=False, use_d1=False),
+    "د الحالي": dict(need_zone=False, use_d1=False),
+    "د بريميوم فقط": dict(need_zone=False, use_d1=False, mode="premium"),
+    "د الأقرب من الثلاثة": dict(need_zone=False, use_d1=False, mode="nearest"),
 }
 
 
