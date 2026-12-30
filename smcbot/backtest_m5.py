@@ -5,14 +5,14 @@ from .data import SYMBOLS, load, spread, to_h4
 from .ict import EXPIRY, find_setup
 
 
-def outcome(s, future):
+def outcome(s, future, expiry=EXPIRY):
     """R قبل السبريد، أو None إذا أُلغي الأمر، أو 'open' إذا لم تُغلق الصفقة."""
     side = 1 if s.side == "buy" else -1
     filled = False
     for n, (hi, lo) in enumerate(zip(future["High"], future["Low"])):
         worst, best = (lo, hi) if side == 1 else (hi, lo)
         if not filled:
-            if n >= EXPIRY:
+            if n >= expiry:
                 return None
             if (s.entry - worst) * side < 0:
                 if (best - s.tp) * side >= 0:

@@ -1,4 +1,4 @@
-"""تشغيلة واحدة: يفحص الأزواج (ICT على M5)، يرسل التوصيات، ويرد على /start ثم يخرج."""
+"""تشغيلة واحدة: يفحص الأزواج (النمط د على M15)، يرسل التوصيات، ويرد على /start ثم يخرج."""
 import json
 import os
 import sys
@@ -8,8 +8,9 @@ import pandas as pd
 import requests
 
 from .backtest_m5 import outcome
-from .data import SYMBOLS, load, to_h4
-from .ict import EXPIRY, find_setup
+from .data import SYMBOLS, to_h4
+from .smc_mtf import EXPIRY, find_setup, load
+from .structure import structure
 
 STATE = Path("state/bot.json")
 TZ = "Asia/Damascus"
@@ -42,8 +43,8 @@ def hhmm(t):
 
 def message(s):
     arrow = "🟢 شراء" if s.side == "buy" else "🔴 بيع"
-    valid = s.time + pd.Timedelta(minutes=5 * (EXPIRY + 1))
-    return (f"{arrow} {s.symbol} (M5)\n"
+    valid = s.time + pd.Timedelta(minutes=15 * (EXPIRY + 1))
+    return (f"{arrow} {s.symbol} (النمط د)\n"
             f"أمر معلق (Limit): {fmt(s.symbol, s.entry)}\n"
             f"وقف الخسارة: {fmt(s.symbol, s.sl)}\n"
             f"الهدف: {fmt(s.symbol, s.tp)}  ({s.rr:.1f}R)\n"
@@ -52,17 +53,24 @@ def message(s):
             "⚠️ استراتيجية تجريبية، ربحها غير مثبت.")
 
 
-def find_new(symbol, h1, h4, m5, used):
-    """إعدادات من آخر ساعة لم تُرسل بعد ولم يلمس السعر دخولها أو هدفها (لا دخول متأخر)."""
-    for end in range(max(len(m5) - EXPIRY, 3), len(m5)):
-        part = m5.iloc[max(0, end - 599):end + 1]
-        t = part.index[-1] + pd.Timedelta(minutes=5)
-        s = find_setup(symbol, h1[h1.index + pd.Timedelta(hours=1) <= t],
-                       h4[h4.index + pd.Timedelta(hours=4) <= t], part)
+def stop_size(symbol):
+    """40 pips (الذهب 4 دولار)."""
+    return 40 * (0.1 if symbol == "GOLD" else 0.01 if "JPY" in symbol else 0.0001)
+
+
+def find_new(symbol, h4, m15, used):
+    """إعدادات من آخر الشموع لم تُرسل ولم يلمس السعر دخولها أو هدفها (لا دخول متأخر)."""
+    for end in range(max(len(m15) - 4, 100), len(m15)):
+        part = m15.iloc[max(0, end - 399):end + 1]
+        t = part.index[-1] + pd.Timedelta(minutes=15)
+        bias = structure(h4[h4.index + pd.Timedelta(hours=4) <= t].iloc[-200:])
+        if not bias:
+            continue
+        s = find_setup(symbol, bias[-1].side, [], None, part, need_zone=False, stop=stop_size(symbol))
         if not s:
             continue
         key = f"{symbol}|{s.sweep_time.isoformat()}"
-        later = m5.iloc[end + 1:]
+        later = m15.iloc[end + 1:]
         side = 1 if s.side == "buy" else -1
         touched = any((s.entry - (lo if side == 1 else hi)) * side >= 0
                       or ((hi if side == 1 else lo) - s.tp) * side >= 0
@@ -72,7 +80,7 @@ def find_new(symbol, h1, h4, m5, used):
 
 
 def status(state, now):
-    lines = ["📊 حالة البوت (ICT على M5)"]
+    lines = ["📊 حالة البوت (النمط د)", f"عدد الأزواج: {len(SYMBOLS)}"]
     lines.append("🔎 يجري تحليل الأسواق على مدار 24 ساعة (ما دام السوق مفتوحاً)")
     scan = state.get("last_scan")
     lines.append(f"آخر فحص: {pd.Timestamp(scan).tz_convert(TZ):%m-%d %H:%M} بتوقيت دمشق"
@@ -96,7 +104,7 @@ def update_status(signal, m5):
     side = 1 if signal["side"] == "buy" else -1
     rr = abs(signal["tp"] - signal["entry"]) / abs(signal["entry"] - signal["sl"])
     s = type("S", (), dict(signal, rr=rr))
-    r = outcome(s, future)
+    r = outcome(s, future, EXPIRY)
     if r == "open":
         signal["status"] = "مفعّلة"
     elif r is not None:
@@ -114,14 +122,14 @@ def scan(state, now):
     signals = state.setdefault("signals", [])
     for symbol, ticker in SYMBOLS.items():
         try:
-            h1, m5 = load(ticker)
+            h1, m15 = load(ticker)
             h4 = to_h4(h1)
             for x in signals:
                 if x["symbol"] == symbol:
-                    update_status(x, m5)
-            if m5.empty or now - m5.index[-1] > pd.Timedelta(minutes=30):
+                    update_status(x, m15)
+            if m15.empty or now - m15.index[-1] > pd.Timedelta(minutes=45):
                 continue
-            for key, s in find_new(symbol, h1, h4, m5, used):
+            for key, s in find_new(symbol, h4, m15, used):
                 if key in used:
                     continue
                 send(message(s))
@@ -157,9 +165,11 @@ def save(state):
 
 def main():
     if "--test" in sys.argv:
-        send("✅ البوت متصل (ICT M5)")
+        send(f"✅ البوت متصل: النمط د على {len(SYMBOLS)} زوج")
         return
     state = json.loads(STATE.read_text()) if STATE.exists() else {}
+    if state.get("strategy") != "D":     # لا نخلط توصيات الاستراتيجية السابقة
+        state = {"strategy": "D", "offset": state.get("offset", 0)}
     now = pd.Timestamp.now(tz="UTC")
     failed = 0
     try:

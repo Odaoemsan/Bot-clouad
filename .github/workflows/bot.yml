@@ -1,4 +1,4 @@
-name: ICT M5 signals
+name: Strategy D signals
 on:
   schedule:
     - cron: "2-59/5 * * * *"

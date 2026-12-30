@@ -137,12 +137,7 @@ def load(ticker):
     return out
 
 
-VARIANTS = {
-    "أ: كل الشروط": dict(need_zone=True, use_d1=True),
-    "ب: بدون منطقة": dict(need_zone=False, use_d1=True),
-    "ج: بدون D1": dict(need_zone=True, use_d1=False),
-    "د: بدون الاثنين": dict(need_zone=False, use_d1=False),
-}
+VARIANTS = {"النمط د": dict(need_zone=False, use_d1=False)}
 
 
 def report(label, trades):
