@@ -86,9 +86,12 @@ def message(s):
     )
 
 
+STOP_PIPS = 20   # وقف الخسارة
+TP_PIPS = 20     # الهدف الأول
+
+
 def stop_size(symbol):
-    """40 pips (الذهب 4 دولار)."""
-    return 40 * pip_size(symbol)
+    return STOP_PIPS * pip_size(symbol)
 
 
 def find_new(symbol, h4, m15, used):
@@ -102,6 +105,8 @@ def find_new(symbol, h4, m15, used):
         s = find_setup(symbol, bias[-1].side, [], None, part, need_zone=False, stop=stop_size(symbol))
         if not s:
             continue
+        side = 1 if s.side == "buy" else -1
+        s.tp = s.entry + side * TP_PIPS * pip_size(symbol)   # الهدف 20 pip
         key = f"{symbol}|{s.sweep_time.isoformat()}"
         later = m15.iloc[end + 1:]
         side = 1 if s.side == "buy" else -1
