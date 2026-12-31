@@ -1,13 +1,10 @@
 import pandas as pd
 
-# الأزواج الـ28 بين العملات الثماني الرئيسية + الذهب.
 # الذهب من عقود GC=F، وسعره يختلف عن XAUUSD عند الوسيط.
+# الذهب + الأزواج مقابل الدولار + EURJPY و EURGBP فقط.
 SYMBOLS = {s: f"{s}=X" for s in (
     "EURUSD GBPUSD AUDUSD NZDUSD USDCAD USDCHF USDJPY "
-    "EURGBP EURAUD EURNZD EURCAD EURCHF EURJPY "
-    "GBPAUD GBPNZD GBPCAD GBPCHF GBPJPY "
-    "AUDNZD AUDCAD AUDCHF AUDJPY NZDCAD NZDCHF NZDJPY "
-    "CADCHF CADJPY CHFJPY").split()}
+    "EURJPY EURGBP").split()}
 SYMBOLS["GOLD"] = "GC=F"
 
 

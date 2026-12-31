@@ -14,6 +14,7 @@ from .structure import structure
 
 STATE = Path("state/bot.json")
 TZ = "Asia/Damascus"
+FINAL = ("ربحت", "خسرت", "ألغيت")
 
 
 def api(method, **data):
@@ -30,32 +31,64 @@ def api(method, **data):
 
 
 def send(text):
-    api("sendMessage", chat_id=os.environ["TELEGRAM_CHAT_ID"], text=text)
+    api("sendMessage", chat_id=os.environ["TELEGRAM_CHAT_ID"], text=text, parse_mode="HTML")
+
+
+def digits(symbol):
+    return 3 if "JPY" in symbol else 2 if symbol == "GOLD" else 5
 
 
 def fmt(symbol, x):
-    return f"{x:.{3 if 'JPY' in symbol else 2 if symbol == 'GOLD' else 5}f}"
+    return f"{x:.{digits(symbol)}f}"
+
+
+def pip_size(symbol):
+    return 0.1 if symbol == "GOLD" else 0.01 if "JPY" in symbol else 0.0001
+
+
+def pips(symbol, a, b):
+    return abs(a - b) / pip_size(symbol)
 
 
 def hhmm(t):
     return pd.Timestamp(t).tz_convert(TZ).strftime("%H:%M")
 
 
+def sign(x):
+    return f"{x:+.1f}"
+
+
+def reason(side):
+    if side == "buy":
+        return ("كسر هيكل صاعد على H4، ثم سحب سيولة تحت قاع سابق على M15 "
+                "وCHoCH صاعد، والدخول عند أول منطقة OB أو FVG.")
+    return ("كسر هيكل هابط على H4، ثم سحب سيولة فوق قمة سابقة على M15 "
+            "وCHoCH هابط، والدخول عند أول منطقة OB أو FVG.")
+
+
 def message(s):
-    arrow = "🟢 شراء" if s.side == "buy" else "🔴 بيع"
+    side = "شراء" if s.side == "buy" else "بيع"
+    icon = "🟢" if s.side == "buy" else "🔴"
     valid = s.time + pd.Timedelta(minutes=15 * (EXPIRY + 1))
-    return (f"{arrow} {s.symbol} (النمط د)\n"
-            f"أمر معلق (Limit): {fmt(s.symbol, s.entry)}\n"
-            f"وقف الخسارة: {fmt(s.symbol, s.sl)}\n"
-            f"الهدف: {fmt(s.symbol, s.tp)}  ({s.rr:.1f}R)\n"
-            f"ألغِ الأمر الساعة {hhmm(valid)} بتوقيت دمشق إن لم يتفعل، "
-            "أو إذا وصل السعر للهدف قبل الدخول.\n"
-            "⚠️ استراتيجية تجريبية، ربحها غير مثبت.")
+    risk = pips(s.symbol, s.entry, s.sl)
+    reward = pips(s.symbol, s.entry, s.tp)
+    return (
+        f"{icon} <b>توصية {side} {s.symbol}</b> · النمط د\n"
+        f"━━━━━━━━━━━━\n"
+        f"🕒 وقت التوصية: {hhmm(s.time)} (دمشق)\n"
+        f"🎯 الدخول (Limit): <b>{fmt(s.symbol, s.entry)}</b>\n"
+        f"🛑 وقف الخسارة: {fmt(s.symbol, s.sl)}  (−{risk:.0f} نقطة)\n"
+        f"✅ الهدف: {fmt(s.symbol, s.tp)}  (+{reward:.0f} نقطة · {s.rr:.1f}R)\n"
+        f"━━━━━━━━━━━━\n"
+        f"📌 السبب: {reason(s.side)}\n"
+        f"⏳ صالحة حتى {hhmm(valid)} (دمشق) إن لم يتفعّل الأمر.\n"
+        f"⚠️ استراتيجية تجريبية، ولا تضمن الربح."
+    )
 
 
 def stop_size(symbol):
     """40 pips (الذهب 4 دولار)."""
-    return 40 * (0.1 if symbol == "GOLD" else 0.01 if "JPY" in symbol else 0.0001)
+    return 40 * pip_size(symbol)
 
 
 def find_new(symbol, h4, m15, used):
@@ -79,36 +112,71 @@ def find_new(symbol, h4, m15, used):
             yield key, s
 
 
+def line_of(x):
+    """سطر لكل توصية: الحالة والنتيجة بالـR."""
+    st = x.get("status", "بانتظار الدخول")
+    side = "شراء" if x["side"] == "buy" else "بيع"
+    head = f"• {x['symbol']} {side} {fmt(x['symbol'], x['entry'])} ({hhmm(x['time'])})"
+    if st == "ربحت":
+        return f"{head} — ✅ ربحت {sign(x.get('r', 0))}R"
+    if st == "خسرت":
+        return f"{head} — ❌ خسرت −1.0R"
+    if st == "مفعّلة":
+        return f"{head} — ⏳ مفعّلة، عائم {sign(x.get('ur', 0))}R"
+    if st == "ألغيت":
+        return f"{head} — ⚪ ملغاة (لم تُفعّل)"
+    return f"{head} — بانتظار الدخول"
+
+
 def status(state, now):
-    lines = ["📊 حالة البوت (النمط د)", f"عدد الأزواج: {len(SYMBOLS)}"]
-    lines.append("🔎 يجري تحليل الأسواق على مدار 24 ساعة (ما دام السوق مفتوحاً)")
+    signals = state.get("signals", [])
+    won = [x for x in signals if x.get("status") == "ربحت"]
+    lost = [x for x in signals if x.get("status") == "خسرت"]
+    open_ = [x for x in signals if x.get("status") == "مفعّلة"]
+    cancelled = [x for x in signals if x.get("status") == "ألغيت"]
+    net = sum(x.get("r", 0) for x in won) - len(lost)
+    floating = sum(x.get("ur", 0) for x in open_)
+
+    lines = ["📊 <b>تقرير النمط د</b>", "━━━━━━━━━━━━",
+             f"إجمالي التوصيات: {len(signals)} (آخر 100)",
+             f"✅ رابحة: {len(won)}   ❌ خاسرة: {len(lost)}   "
+             f"⏳ مفعّلة: {len(open_)}   ⚪ ملغاة: {len(cancelled)}",
+             f"صافي المحسوم: <b>{sign(net)}R</b>",
+             f"العائم على المفعّلة: {sign(floating)}R"]
+
     scan = state.get("last_scan")
-    lines.append(f"آخر فحص: {pd.Timestamp(scan).tz_convert(TZ):%m-%d %H:%M} بتوقيت دمشق"
-                 f"، أخطاء {state.get('errors', 0)}/{len(SYMBOLS)}" if scan else "لم يتم أي فحص بعد")
-    today = [x for x in state.get("signals", []) if now - pd.Timestamp(x["time"]) < pd.Timedelta(hours=24)]
-    if not today:
-        lines.append("لا توجد توصيات خلال آخر 24 ساعة")
-    else:
-        lines.append("توصيات آخر 24 ساعة:")
-        for x in today[-10:]:
-            lines.append(f"• {x['symbol']} {'شراء' if x['side'] == 'buy' else 'بيع'} "
-                         f"{fmt(x['symbol'], x['entry'])} ({hhmm(x['time'])}) — {x.get('status', 'بانتظار الدخول')}")
+    if scan:
+        lines.append(f"آخر فحص: {pd.Timestamp(scan).tz_convert(TZ):%m-%d %H:%M} (دمشق)، "
+                     f"أخطاء {state.get('errors', 0)}/{len(SYMBOLS)}")
+
+    if open_:
+        lines += ["━━━━━━━━━━━━", "<b>الصفقات المفعّلة:</b>"]
+        lines += [line_of(x) for x in open_[-10:]]
+
+    recent = [x for x in signals if now - pd.Timestamp(x["time"]) < pd.Timedelta(hours=24)]
+    lines += ["━━━━━━━━━━━━", "<b>توصيات آخر 24 ساعة:</b>"]
+    lines += [line_of(x) for x in recent[-10:]] or ["لا توصيات خلال آخر 24 ساعة"]
     return "\n".join(lines)
 
 
 def update_status(signal, m5):
-    """حالة تقديرية للتوصية من أسعار Yahoo."""
-    if signal.get("status") in ("ربحت", "خسرت", "ألغيت"):
+    """حالة الصفقة من أسعار Yahoo (تقديرية): ربح/خسارة/عائم/ملغاة."""
+    if signal.get("status") in FINAL:
         return
     future = m5[m5.index > pd.Timestamp(signal["time"])]
     side = 1 if signal["side"] == "buy" else -1
-    rr = abs(signal["tp"] - signal["entry"]) / abs(signal["entry"] - signal["sl"])
+    risk = abs(signal["entry"] - signal["sl"])
+    rr = abs(signal["tp"] - signal["entry"]) / risk
     s = type("S", (), dict(signal, rr=rr))
     r = outcome(s, future, EXPIRY)
     if r == "open":
         signal["status"] = "مفعّلة"
+        last = float(m5["Close"].iloc[-1])
+        signal["ur"] = round((last - signal["entry"]) * side / risk, 2)
     elif r is not None:
         signal["status"] = "ربحت" if r > 0 else "خسرت"
+        signal["r"] = round(float(r), 2)
+        signal.pop("ur", None)
     else:
         early = future.iloc[:EXPIRY]
         reached = ((early["High"] if side == 1 else early["Low"]) - signal["tp"]) * side >= 0
@@ -135,7 +203,7 @@ def scan(state, now):
                 send(message(s))
                 used.append(key)
                 signals.append(dict(symbol=symbol, side=s.side, entry=s.entry, sl=s.sl,
-                                    tp=s.tp, time=s.time.isoformat()))
+                                    tp=s.tp, rr=round(float(s.rr), 2), time=s.time.isoformat()))
         except Exception as e:
             failed += 1
             print(f"{symbol}: {type(e).__name__}: {e}")
@@ -171,7 +239,6 @@ def main():
     if state.get("strategy") != "D":     # لا نخلط توصيات الاستراتيجية السابقة
         state = {"strategy": "D", "offset": state.get("offset", 0)}
     now = pd.Timestamp.now(tz="UTC")
-    failed = 0
     try:
         asked = wants_status(state)
     except RuntimeError as e:
