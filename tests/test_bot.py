@@ -23,13 +23,13 @@ class Tests(unittest.TestCase):
                 self.assertTrue(bot.wants_status(state))
 
     def test_status_and_outcome(self):
-        x = dict(symbol="EURUSD", side="buy", entry=1.10, sl=1.09, tp=1.12, time=NOW.isoformat())
+        x = dict(symbol="EURUSD", side="buy", entry=1.10, sl=1.09, tp=1.12, time=NOW.isoformat(), cfg="20p")
         m5 = pd.DataFrame({"High": [1.11, 1.121], "Low": [1.099, 1.105]},
                           index=pd.date_range(NOW, periods=3, freq="5min")[1:])
         bot.update_status(x, m5)
         self.assertEqual(x["status"], "ربحت")
         text = bot.status({"signals": [x], "last_scan": NOW.isoformat()}, NOW)
-        self.assertIn("24 ساعة", text)
+        self.assertIn("تقييم آخر 1 توصية", text)
         self.assertIn("ربحت", text)
 
 
