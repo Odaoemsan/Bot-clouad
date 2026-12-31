@@ -88,6 +88,8 @@ def message(s):
 
 STOP_PIPS = 20   # وقف الخسارة
 TP_PIPS = 20     # الهدف الأول
+CFG = "20p"      # وسم التوصيات بهذا الإعداد، لتقييمها وحدها
+LAST_N = 30
 
 
 def stop_size(symbol):
@@ -134,33 +136,27 @@ def line_of(x):
 
 
 def status(state, now):
-    signals = state.get("signals", [])
-    won = [x for x in signals if x.get("status") == "ربحت"]
-    lost = [x for x in signals if x.get("status") == "خسرت"]
-    open_ = [x for x in signals if x.get("status") == "مفعّلة"]
-    cancelled = [x for x in signals if x.get("status") == "ألغيت"]
+    """تقييم آخر 30 توصية بالإعداد الحالي (وقف 20 pip، هدف 20 pip)."""
+    sigs = [x for x in state.get("signals", []) if x.get("cfg") == CFG][-LAST_N:]
+    if not sigs:
+        return "📊 <b>تقييم النمط د</b>\nلا توجد توصيات بالإعداد الجديد بعد."
+    won = [x for x in sigs if x.get("status") == "ربحت"]
+    lost = [x for x in sigs if x.get("status") == "خسرت"]
+    open_ = [x for x in sigs if x.get("status") == "مفعّلة"]
+    cancelled = [x for x in sigs if x.get("status") == "ألغيت"]
+    closed = len(won) + len(lost)
     net = sum(x.get("r", 0) for x in won) - len(lost)
-    floating = sum(x.get("ur", 0) for x in open_)
+    rate = f"{len(won) / closed * 100:.0f}%" if closed else "—"
 
-    lines = ["📊 <b>تقرير النمط د</b>", "━━━━━━━━━━━━",
-             f"إجمالي التوصيات: {len(signals)} (آخر 100)",
+    lines = [f"📊 <b>تقييم آخر {len(sigs)} توصية</b> (وقف 20 pip · هدف 20 pip)",
+             "━━━━━━━━━━━━",
              f"✅ رابحة: {len(won)}   ❌ خاسرة: {len(lost)}   "
              f"⏳ مفعّلة: {len(open_)}   ⚪ ملغاة: {len(cancelled)}",
+             f"نسبة الربح (المحسومة): {rate}",
              f"صافي المحسوم: <b>{sign(net)}R</b>",
-             f"العائم على المفعّلة: {sign(floating)}R"]
-
-    scan = state.get("last_scan")
-    if scan:
-        lines.append(f"آخر فحص: {pd.Timestamp(scan).tz_convert(TZ):%m-%d %H:%M} (دمشق)، "
-                     f"أخطاء {state.get('errors', 0)}/{len(SYMBOLS)}")
-
-    if open_:
-        lines += ["━━━━━━━━━━━━", "<b>الصفقات المفعّلة:</b>"]
-        lines += [line_of(x) for x in open_[-10:]]
-
-    recent = [x for x in signals if now - pd.Timestamp(x["time"]) < pd.Timedelta(hours=24)]
-    lines += ["━━━━━━━━━━━━", "<b>توصيات آخر 24 ساعة:</b>"]
-    lines += [line_of(x) for x in recent[-10:]] or ["لا توصيات خلال آخر 24 ساعة"]
+             f"العائم على المفعّلة: {sign(sum(x.get('ur', 0) for x in open_))}R",
+             "━━━━━━━━━━━━"]
+    lines += [line_of(x) for x in sigs]
     return "\n".join(lines)
 
 
@@ -208,7 +204,7 @@ def scan(state, now):
                 send(message(s))
                 used.append(key)
                 signals.append(dict(symbol=symbol, side=s.side, entry=s.entry, sl=s.sl,
-                                    tp=s.tp, rr=round(float(s.rr), 2), time=s.time.isoformat()))
+                                    tp=s.tp, rr=round(float(s.rr), 2), time=s.time.isoformat(), cfg=CFG))
         except Exception as e:
             failed += 1
             print(f"{symbol}: {type(e).__name__}: {e}")
